@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Family MQTT Chat (LAN)</title>
+  <meta name="description" content="家族用LAN内MQTTチャット（スマホ対応・WebSocket）" />
+  <style>
+    :root{
+      --bg:#0b1220; --card:#101a31; --muted:#9fb0d3; --fg:#e6ecff; --accent:#4da3ff; --accent2:#00d3a7;
+      --danger:#ff5c7c; --ok:#36d399; --border:#1e2a4a;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:linear-gradient(180deg,#0b1220,#0b1220 40%,#0f1630);color:var(--fg);font:16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, "Hiragino Kaku Gothic ProN", Meiryo, sans-serif}
+    .wrap{max-width:850px;margin:0 auto;padding:16px}
+    header{position:sticky;top:0;z-index:10;background:rgba(11,18,32,.75);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+    header .inner{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px}
+    h1{font-size:18px;margin:0;display:flex;align-items:center;gap:10px}
+    .badge{font-size:12px;padding:2px 8px;border-radius:999px;background:#122049;color:var(--muted);border:1px solid var(--border)}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+    .grid{display:grid;grid-template-columns:1fr;gap:12px}
+    @media(min-width:720px){.grid{grid-template-columns:280px 1fr}}
+
+    /* left panel */
+    .pane{padding:14px}
+    .pane h2{font-size:14px;margin:0 0 10px;color:var(--muted)}
+    label{font-size:12px;color:var(--muted);display:block;margin:10px 0 4px}
+    input,select,button,textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:#0e1831;color:var(--fg);outline:none}
+    input:focus,select:focus,textarea:focus{border-color:#2d4f9d;box-shadow:0 0 0 3px rgba(77,163,255,.15)}
+    .row{display:flex;gap:8px}
+    .row>*{flex:1}
+    .hint{font-size:12px;color:var(--muted)}
+
+    /* chat area */
+    .chat{display:flex;flex-direction:column;height:68vh;min-height:420px}
+    .msgs{flex:1;overflow:auto;padding:14px;scroll-behavior:smooth}
+    .sys{color:#9bb1ff;font-size:12px;text-align:center;margin:8px 0}
+    .msg{display:flex;gap:10px;margin:10px 0;align-items:flex-end}
+    .bubble{max-width:72%;padding:10px 12px;border-radius:14px;border:1px solid var(--border);background:#0f1e3d}
+    .me{justify-content:flex-end}
+    .me .bubble{background:linear-gradient(180deg,#153a7a,#123268);border-color:#204a8a}
+    .name{font-size:12px;color:var(--muted);margin-bottom:4px}
+    .time{font-size:11px;color:#9fb0d3;margin-top:4px;opacity:.9}
+
+    .composer{display:flex;gap:8px;padding:10px;border-top:1px solid var(--border)}
+    .composer input[type=text]{flex:1}
+    .composer button{min-width:88px;background:linear-gradient(180deg,#2a7cff,#2568d6);border-color:#2d4f9d;cursor:pointer}
+    .composer button:disabled{opacity:.5;cursor:not-allowed}
+
+    .status{display:flex;gap:8px;align-items:center}
+    .dot{width:10px;height:10px;border-radius:50%;background:#999;box-shadow:0 0 0 2px rgba(0,0,0,.2) inset}
+    .dot.ok{background:var(--ok)}
+    .dot.ng{background:var(--danger)}
+
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--border);border-radius:999px;background:#0e1831;font-size:12px}
+    .presence{display:flex;flex-wrap:wrap;gap:6px}
+    .footer{color:#6f81a6;font-size:12px;text-align:center;padding:18px}
+    a{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="inner wrap">
+      <h1>Family MQTT Chat <span class="badge">LAN / WebSocket</span></h1>
+      <div class="status"><span id="conn-dot" class="dot"></span><span id="conn-text" class="hint">Disconnected</span></div>
+    </div>
+  </header>
+
+  <main class="wrap grid">
+    <!-- Left: connection & settings -->
+    <section class="card pane">
+      <h2>接続設定</h2>
+      <label>ブローカーIP（LAN）/ ポート（WebSocket）</label>
+      <div class="row">
+        <input id="host" placeholder="例: 192.168.0.10" />
+        <input id="port" placeholder="9001" value="9001" />
+      </div>
+      <label>ユーザー名 / パスワード <span class="hint">（匿名OKなら空欄）</span></label>
+      <div class="row">
+        <input id="username" placeholder="(任意)" />
+        <input id="password" placeholder="(任意)" type="password" />
+      </div>
+      <label>表示名（家族のニックネーム）</label>
+      <input id="nickname" placeholder="例: Mom / Dad / Haru" />
+      <label>ルーム（トピック）</label>
+      <input id="room" placeholder="例: family" value="family" />
+      <div class="row" style="margin-top:10px">
+        <button id="btnConnect">接続</button>
+        <button id="btnDisconnect">切断</button>
+      </div>
+      <p class="hint" style="margin-top:10px">MosquittoでWebSocket(例: 9001)を有効化してください。<br>トピック例: <code>familychat/&lt;room&gt;/messages</code></p>
+      <h2 style="margin-top:16px">在席状況</h2>
+      <div id="presence" class="presence"></div>
+    </section>
+
+    <!-- Right: chat -->
+    <section class="card chat" aria-live="polite">
+      <div id="msgs" class="msgs"></div>
+      <div class="composer">
+        <input id="text" type="text" placeholder="メッセージを入力..." autocomplete="off" />
+        <button id="send" disabled>送信</button>
+      </div>
+    </section>
+  </main>
+
+  <p class="footer wrap">Made with ❤️ for LAN family chat • MQTT over WebSocket • 最初に Mosquitto の WebSocket を有効化してからご利用ください<br/>© 2025 ハルノノ All Rights Reserved.</p>
+
+  <!-- mqtt.js CDN -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script>
+  ;(() => {
+    const $ = (id) => document.getElementById(id)
+    const host = $('host'), port = $('port'), user = $('username'), pass = $('password')
+    const nick = $('nickname'), room = $('room'), msgs = $('msgs'), text = $('text')
+    const btnSend = $('send'), btnConn = $('btnConnect'), btnDisc = $('btnDisconnect')
+    const dot = $('conn-dot'), ctext = $('conn-text'), presence = $('presence')
+
+    // restore settings
+    ;['host','port','username','nickname','room'].forEach(k => {
+      const el = $(k); const v = localStorage.getItem('chat.'+k); if(v!==null) el.value = v
+      el.addEventListener('change', () => localStorage.setItem('chat.'+k, el.value))
+    })
+
+    let client, clientId = 'fam-' + Math.random().toString(16).slice(2)
+    let isConnected = false
+
+    function setConn(state, text){
+      isConnected = state
+      dot.classList.toggle('ok', state)
+      dot.classList.toggle('ng', !state)
+      ctext.textContent = text || (state ? 'Connected' : 'Disconnected')
+      btnSend.disabled = !state
+    }
+
+    function topicBase(){
+      return `familychat/${room.value || 'family'}`
+    }
+
+    function addSystem(msg){
+      const p = document.createElement('div'); p.className = 'sys'; p.textContent = msg; msgs.appendChild(p); msgs.scrollTop = msgs.scrollHeight
+    }
+
+    function addMessage({user, text:body, ts, me}){
+      const wrap = document.createElement('div'); wrap.className = 'msg' + (me ? ' me' : '')
+      const b = document.createElement('div'); b.className = 'bubble'
+      const name = document.createElement('div'); name.className = 'name'; name.textContent = user
+      const msg = document.createElement('div'); msg.textContent = body
+      const time = document.createElement('div'); time.className = 'time'; time.textContent = new Date(ts).toLocaleString()
+      b.appendChild(name); b.appendChild(msg); b.appendChild(time)
+      wrap.appendChild(b); msgs.appendChild(wrap); msgs.scrollTop = msgs.scrollHeight
+      if(!me && document.visibilityState === 'hidden' && 'vibrate' in navigator){ navigator.vibrate(50) }
+    }
+
+    function updatePresenceTag(id, nick, online){
+      let el = document.querySelector(`[data-id="${id}"]`)
+      if(!el){ el = document.createElement('span'); el.className = 'pill'; el.dataset.id = id; presence.appendChild(el) }
+      el.textContent = `${nick || id} ${online ? '●' : '○'}`
+      el.style.borderColor = online ? '#1f835c' : '#3a4466'
+      el.style.color = online ? '#8fffe2' : '#9fb0d3'
+    }
+
+    function connect(){
+      if(client){ try{ client.end(true) }catch(e){} }
+      if(!host.value){ alert('ブローカーIPを入力してください'); return }
+      const url = `ws://${host.value}:${port.value || '9001'}`
+      const opts = { clientId, clean:true, keepalive: 30 }
+      if(user.value) opts.username = user.value
+      if(pass.value) opts.password = pass.value
+      opts.will = { topic: `${topicBase()}/presence/${clientId}`, payload: JSON.stringify({ id: clientId, nick: nick.value || clientId, online:false, ts: Date.now() }), qos:1, retain:true }
+
+      client = mqtt.connect(url, opts)
+
+      client.on('connect', () => {
+        setConn(true, 'Connected')
+        addSystem('接続しました: ' + url)
+        // subs
+        client.subscribe(`${topicBase()}/messages`, {qos:1})
+        client.subscribe(`${topicBase()}/presence/+`, {qos:1})
+        // i am online (retained)
+        client.publish(`${topicBase()}/presence/${clientId}`, JSON.stringify({ id: clientId, nick: nick.value || clientId, online:true, ts: Date.now() }), {qos:1, retain:true})
+      })
+
+      client.on('reconnect', () => setConn(false, 'Reconnecting...'))
+      client.on('close', () => setConn(false, 'Disconnected'))
+      client.on('error', (e) => addSystem('Error: ' + e.message))
+
+      client.on('message', (t, p) => {
+        try{
+          const data = JSON.parse(p.toString())
+          if(t.endsWith('/messages')){
+            addMessage({user: data.user, text: data.text, ts: data.ts, me: data.clientId===clientId})
+          } else if(t.includes('/presence/')){
+            updatePresenceTag(data.id, data.nick, !!data.online)
+          }
+        }catch(e){ console.warn('parse err', e) }
+      })
+    }
+
+    function disconnect(){
+      if(client){
+        try{
+          client.publish(`${topicBase()}/presence/${clientId}`, JSON.stringify({ id: clientId, nick: nick.value || clientId, online:false, ts: Date.now() }), {qos:1, retain:true})
+          client.end(true)
+        }catch{}
+      }
+      setConn(false, 'Disconnected')
+      addSystem('切断しました')
+    }
+
+    function send(){
+      if(!isConnected) return
+      const body = text.value.trim(); if(!body) return
+      const msg = { clientId, user: nick.value || 'anonymous', text: body, ts: Date.now() }
+      client.publish(`${topicBase()}/messages`, JSON.stringify(msg), {qos:1})
+      text.value=''
+    }
+
+    // UI events
+    btnConn.addEventListener('click', connect)
+    btnDisc.addEventListener('click', disconnect)
+    btnSend.addEventListener('click', send)
+    text.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); send() } })
+
+    // auto-enable send when text present
+    text.addEventListener('input', ()=>{ btnSend.disabled = !text.value.trim() || !isConnected })
+
+    // try auto-connect if host saved
+    if(host.value){ setTimeout(connect, 300) }
+  })()
+  </script>
+</body>
+</html>
